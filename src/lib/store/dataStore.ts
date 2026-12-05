@@ -1,5 +1,6 @@
-// In-memory cache of every table, and the only thing that talks to Supabase
-// (docs/DECISIONS.md "Supabase behind a synchronous in-memory cache").
+// In-memory cache of every table, and the only thing that talks to the Neon
+// Data API (docs/DECISIONS.md "Supabase behind a synchronous in-memory cache",
+// "Supabase to Neon").
 //
 // Why a cache rather than async repositories: the whole app reads data
 // synchronously during render (repositories, selectors, 50 client components).
@@ -9,15 +10,15 @@
 // untouched.
 //
 // What that costs, and how it's paid for:
-//   - Staleness. Solved by realtime: any change made by anyone refetches that
-//     table and re-renders (subscribeRealtime below).
+//   - Staleness. Solved by polling: every table is refetched every few
+//     seconds while the tab is visible (subscribePolling below).
 //   - Write feedback. Writes are optimistic — the cache updates immediately and
-//     the row goes to Supabase in the background. A failed write refetches the
+//     the row goes to the database in the background. A failed write refetches the
 //     table from the server (which is authoritative) and toasts.
 
 import { toast } from "sonner";
-import type { PostgrestError } from "@supabase/supabase-js";
-import { supabase } from "@/lib/supabase/client";
+import type { PostgrestError } from "@/lib/neon/client";
+import { neon } from "@/lib/neon/client";
 
 export const TABLES = [
   "squads",
@@ -47,6 +48,12 @@ const EMPTY: readonly never[] = Object.freeze([]);
 const cache = new Map<TableName, readonly unknown[]>();
 const listeners = new Set<() => void>();
 
+// Bumped by every local change to a table (setLocal, which write() goes
+// through). A fetch that started before a local change answers with rows from
+// before it, so its result is dropped rather than allowed to undo the edit on
+// screen; the next poll brings the table up to date.
+const localEdits = new Map<TableName, number>();
+
 function notify(): void {
   for (const listener of listeners) listener();
 }
@@ -69,26 +76,32 @@ export function getTable<T>(table: TableName): T[] {
 }
 
 /**
- * Replaces a table's rows in the cache only, with nothing sent to Supabase.
+ * Replaces a table's rows in the cache only, with nothing sent to the database.
  * For rows the database removes on its own: deleting a project cascades to its
  * assignments, monthly targets and weekly focus server-side, and this is how
  * those disappear from the screen without nine redundant DELETE requests.
  */
 export function setLocal<T>(table: TableName, rows: readonly T[]): void {
+  localEdits.set(table, (localEdits.get(table) ?? 0) + 1);
   cache.set(table, rows);
   notify();
 }
 
 async function fetchTable(table: TableName): Promise<void> {
+  const editsAtStart = localEdits.get(table) ?? 0;
   let lastError: PostgrestError | null = null;
   const maxRetries = 3;
   const baseDelay = 100; // ms
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const { data, error } = await supabase.from(table).select("*");
+    const { data, error } = await neon.from(table).select("*");
 
     if (!error) {
-      cache.set(table, data ?? []);
+      if ((localEdits.get(table) ?? 0) !== editsAtStart) return;
+      const rows = data ?? [];
+      // Keep the old reference when nothing changed: polling refetches every
+      // table on a timer, and a new array would re-render every subscriber.
+      if (JSON.stringify(rows) !== JSON.stringify(cache.get(table))) cache.set(table, rows);
       return;
     }
 
@@ -114,7 +127,7 @@ async function fetchTable(table: TableName): Promise<void> {
 }
 
 /**
- * Fills the cache from Supabase. Must finish before any page renders — pages
+ * Fills the cache from the database. Must finish before any page renders — pages
  * that read once on mount would otherwise see empty tables (see DataProvider).
  */
 export async function loadAll(): Promise<void> {
@@ -122,16 +135,15 @@ export async function loadAll(): Promise<void> {
   notify();
 }
 
-// A write triggers a realtime event of its own, and the project form reconciles
-// assignments, monthly targets and weekly focus in one go — so a single save can
-// fire well over a dozen events. Coalescing per table turns that into one
+// A poll asks for every table at once, and a failed write asks for its own
+// table again — coalescing per table turns overlapping requests into one
 // refetch each.
 const pendingReloads = new Map<TableName, ReturnType<typeof setTimeout>>();
 
 // Writes this browser has sent but not yet heard back about, per table. A
 // refetch that overtakes one of these would answer without it and wipe an edit
-// the user just made from the screen — it would come back a moment later when
-// that write's own realtime event arrived, but the flicker is real and shows up
+// the user just made from the screen — it would come back on the next poll,
+// but the flicker is real and shows up
 // exactly when edits come fastest (dragging a Timeline bar, saving the project
 // form's dozen-odd rows at once).
 const inFlight = new Map<TableName, number>();
@@ -143,14 +155,14 @@ function reload(table: TableName): void {
     table,
     setTimeout(() => {
       pendingReloads.delete(table);
-      // Wait out our own unacknowledged writes; each one schedules a fresh
-      // realtime event of its own, so nothing is lost by deferring here.
+      // Wait out our own unacknowledged writes, then fetch — deferring loses
+      // nothing, the refetch still happens once they settle.
       if ((inFlight.get(table) ?? 0) > 0) {
         reload(table);
         return;
       }
       void fetchTable(table).then(notify, () => {
-        // Offline or a dropped connection — the next realtime event or a reload
+        // Offline or a dropped connection — the next poll or a reload
         // recovers. Nothing useful to show the user here.
       });
     }, 150),
@@ -160,7 +172,7 @@ function reload(table: TableName): void {
 /**
  * Applies a write optimistically: `nextRows` becomes the cache immediately so
  * the UI updates in the same tick (which is what lets create/update/remove stay
- * synchronous), and `run` sends it to Supabase in the background. If the server
+ * synchronous), and `run` sends it to the database in the background. If the server
  * rejects it — an RLS denial, a constraint the UI didn't catch, a lost
  * connection — the table is refetched so what's on screen goes back to matching
  * what's actually stored.
@@ -172,7 +184,7 @@ export function write<T>(
   table: TableName,
   nextRows: readonly T[],
   run: (
-    from: ReturnType<typeof supabase.from>,
+    from: ReturnType<typeof neon.from>,
   ) => PromiseLike<{ error: PostgrestError | null }>,
   alsoReloadOnError: readonly TableName[] = [],
 ): void {
@@ -191,7 +203,7 @@ export function write<T>(
     for (const other of alsoReloadOnError) reload(other);
   };
 
-  void Promise.resolve(run(supabase.from(table))).then(
+  void Promise.resolve(run(neon.from(table))).then(
     ({ error }) => settle(error),
     // A rejected promise rather than an `error` field means the request never
     // reached PostgREST at all (offline, DNS, a CORS failure).
@@ -199,30 +211,26 @@ export function write<T>(
   );
 }
 
+/** How often every table is refetched while the tab is visible. */
+const POLL_INTERVAL_MS = 15_000;
+
 /**
- * Keeps the cache in step with everyone else's edits. One subscription covers
- * the whole `public` schema; each event refetches just the table it names.
- * Refetching the whole table rather than patching the changed row keeps this
- * correct with no merge logic, and these tables are small enough that it costs
- * nothing.
- *
- * Requires the tables to be in the `supabase_realtime` publication — the last
- * section of supabase/schema.sql does that.
+ * Keeps the cache in step with everyone else's edits. Neon has no Realtime, so
+ * this polls: every table is refetched on an interval while the tab is visible,
+ * and immediately when the tab comes back into view. Refetching whole tables
+ * rather than patching rows keeps this correct with no merge logic, these
+ * tables are small enough that it costs little, and fetchTable leaves an
+ * unchanged table's array alone so a quiet poll re-renders nothing.
  */
-export function subscribeRealtime(): () => void {
-  const channel = supabase
-    .channel("dpp-data")
-    .on(
-      "postgres_changes",
-      { event: "*", schema: "public" },
-      (payload: { table: string }) => {
-        const table = payload.table as TableName;
-        if (TABLES.includes(table)) reload(table);
-      },
-    )
-    .subscribe();
+export function subscribePolling(): () => void {
+  const reloadAll = () => {
+    if (document.visibilityState === "visible") for (const table of TABLES) reload(table);
+  };
+  const timer = setInterval(reloadAll, POLL_INTERVAL_MS);
+  document.addEventListener("visibilitychange", reloadAll);
 
   return () => {
-    void supabase.removeChannel(channel);
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", reloadAll);
   };
 }

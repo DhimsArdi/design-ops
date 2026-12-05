@@ -20,7 +20,7 @@
 -- not every login is a designer. An unlinked profile is a complete, working
 -- account — it just doesn't appear in people pickers.
 --
--- Run after supabase/schema.sql. Safe to run against a populated database:
+-- Run after db/schema.sql. Safe to run against a populated database:
 -- it creates one new table and touches no existing row.
 
 -- ---------------------------------------------------------------------------

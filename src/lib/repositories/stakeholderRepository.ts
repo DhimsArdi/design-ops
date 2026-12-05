@@ -3,7 +3,7 @@
 // at the call site before it's ever invoked (docs/DECISIONS.md).
 
 import { createRemovableRepository } from "./createRepository";
-import { supabase } from "@/lib/supabase/client";
+import { neon } from "@/lib/neon/client";
 import * as store from "@/lib/store/dataStore";
 import * as departmentRepository from "./departmentRepository";
 import * as projectRepository from "./projectRepository";
@@ -24,7 +24,7 @@ export const { getAll, getById, create, update, remove } = repo;
  */
 export async function createAwaited(data: Omit<Stakeholder, "id">): Promise<Stakeholder> {
   const record: Stakeholder = { ...data, id: crypto.randomUUID() };
-  const { error } = await supabase.from("stakeholders").insert(record);
+  const { error } = await neon.from("stakeholders").insert(record);
   if (error) throw new Error(error.message);
   store.setLocal("stakeholders", [...getAll(), record]);
   return record;
@@ -52,7 +52,7 @@ function withoutStakeholder(project: Project, id: string): Project {
  *
  * Only the Department side is a real foreign key, which the database nulls
  * itself. The three project references are not — two are `uuid[]` columns and
- * one is a deliberate non-FK snapshot (supabase/schema.sql) — so those projects
+ * one is a deliberate non-FK snapshot (db/schema.sql) — so those projects
  * are updated here. Clearing the snapshot rather than leaving it is the honest
  * outcome: an id pointing at a row that no longer exists is a dangling pointer,
  * not a historical record, and resolves to nothing on screen either way.

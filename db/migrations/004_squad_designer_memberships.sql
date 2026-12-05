@@ -15,7 +15,7 @@
 -- implements).
 --
 -- Run this once in the Supabase SQL Editor against an existing installation.
--- A fresh install gets this shape directly from supabase/schema.sql.
+-- A fresh install gets this shape directly from db/schema.sql.
 
 create table public.squad_designer_memberships (
   id          uuid primary key default gen_random_uuid(),
@@ -28,7 +28,7 @@ create index squad_designer_memberships_designer_id_idx on public.squad_designer
 create index squad_designer_memberships_squad_id_idx on public.squad_designer_memberships (squad_id);
 
 -- Same "every authenticated user is Admin" policy as every other planning
--- table (supabase/schema.sql's RLS section).
+-- table (db/schema.sql's RLS section).
 alter table public.squad_designer_memberships enable row level security;
 
 create policy squad_designer_memberships_authenticated_all

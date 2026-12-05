@@ -1,7 +1,7 @@
 -- DesignOps — demo seed data (docs/PRD.MD §36).
 --
 -- Generated from src/lib/seed/seedData.ts, with its runtime-generated UUIDs
--- frozen into literals so the foreign keys line up. Run after supabase/schema.sql.
+-- frozen into literals so the foreign keys line up. Run after db/schema.sql.
 --
 -- Insert order works around the two circular references in the schema: squads
 -- and departments go in with their lead/head columns null, then get UPDATEd once

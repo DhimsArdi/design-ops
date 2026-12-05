@@ -5,14 +5,12 @@
 // One thing: changing your password. 2FA, passkeys, active sessions and login
 // history are all real features and none of them are this product's — a
 // planning tool for one internal design team, behind an invitation-only
-// Supabase project (PRD §6).
+// Neon Auth project (PRD §6).
 //
-// The current password is checked by actually signing in with it, not by
-// trusting the form. Supabase's updateUser() will change a password on the
-// strength of a valid session alone, which means a borrowed unlocked laptop is
-// enough — re-authenticating first is what makes "current password" mean
-// something. No password value is stored, logged, or sent anywhere but
-// Supabase Auth.
+// The current password is checked server-side by Neon Auth's changePassword,
+// not by trusting the form — a valid session alone is not enough, so a borrowed
+// unlocked laptop is not enough either. No password value is stored, logged,
+// or sent anywhere but Neon Auth.
 //
 // No visibility toggle: the sign-in form doesn't have one, and this screen is
 // not the place to introduce a second convention for password fields.
@@ -29,7 +27,7 @@ import { Input } from "@/components/ui/input"
 
 import { useCurrentUser } from "@/lib/identity/current-user"
 import { MIN_PASSWORD_LENGTH, describePasswordError } from "@/lib/auth/password"
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 
 export default function SecuritySettingsPage() {
   const currentUser = useCurrentUser()
@@ -72,21 +70,21 @@ export default function SecuritySettingsPage() {
 
     setSubmitting(true)
     try {
-      // Step 1 — prove it is them. Succeeding here reissues the same user's
-      // session, so nothing about who is signed in changes.
-      const { error: reauthError } = await supabase.auth.signInWithPassword({
-        email: currentUser.email,
-        password: currentPassword,
+      // Better Auth checks the current password and sets the new one in one
+      // request; a wrong current password comes back as INVALID_PASSWORD.
+      const { error } = await neon.auth.getBetterAuthInstance().changePassword({
+        currentPassword,
+        newPassword,
+        // Sign out every other device: a password change is often a response
+        // to someone else having it.
+        revokeOtherSessions: true,
       })
-      if (reauthError) {
-        setFormError("The current password you entered is incorrect.")
-        return
-      }
-
-      // Step 2 — the actual change.
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword })
-      if (updateError) {
-        setFormError(describePasswordError(updateError.message))
+      if (error) {
+        setFormError(
+          error.code === "INVALID_PASSWORD"
+            ? "The current password you entered is incorrect."
+            : describePasswordError(error.message ?? ""),
+        )
         return
       }
 

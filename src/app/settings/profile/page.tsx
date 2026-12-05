@@ -19,7 +19,7 @@
 // owns it; system role is authorization and they must not. It is rendered, not
 // offered — and the reason it cannot be edited is not that this page declines
 // to show a control: the column is outside the UPDATE grant, so the database
-// refuses it (supabase/schema.sql).
+// refuses it (db/schema.sql).
 
 import { toast } from "sonner"
 

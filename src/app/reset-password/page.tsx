@@ -3,19 +3,18 @@
 // Step two of password recovery — where the emailed link lands
 // (docs/PRD.MD §6.2).
 //
-// The link carries a one-time recovery token. supabase-js exchanges it for a
-// session on its own as soon as the page loads (`detectSessionInUrl`, on by
-// default), so this screen never touches the token: it asks whether a session
-// exists and works from the answer. That also makes the expiry case correct for
-// free — an expired link produces no session, which is exactly the state this
-// page has to handle.
+// The emailed link goes to Neon Auth first, which checks the one-time token
+// and redirects here with `?token=…` if it is still valid, or with
+// `?error=INVALID_TOKEN` if it has expired or was already used. The token is
+// sent back with the new password; no session exists until the person signs in
+// with it afterwards.
 //
-// Renders outside DataProvider (see AppFrame): the recovery session is real,
-// but sending someone straight into the app with a password they have just
-// admitted to not knowing is not the flow.
+// Renders outside DataProvider (see AppFrame): a person who needs this cannot
+// sign in.
 
-import { useEffect, useState, type FormEvent } from "react"
+import { Suspense, useState, type FormEvent } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 
 import { AuthLayout, BackToSignIn } from "@/components/auth/auth-layout"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -23,46 +22,23 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { MIN_PASSWORD_LENGTH, describePasswordError } from "@/lib/auth/password"
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 
-type Phase = "checking" | "ready" | "invalid" | "done"
+type Phase = "ready" | "invalid" | "done"
 
-/**
- * Supabase reports a refused link in the URL fragment rather than as a query
- * string. Only used to choose between "expired" and "invalid" wording — whether
- * the reset can proceed is decided by the session, not by this.
- */
-function readLinkError(): string | null {
-  if (typeof window === "undefined") return null
-  const params = new URLSearchParams(window.location.hash.replace(/^#/, ""))
-  return params.get("error_code") ?? params.get("error")
-}
-
-export default function ResetPasswordPage() {
-  // Read on the first render: supabase-js clears the fragment once it has
-  // consumed it.
-  const [linkError] = useState(readLinkError)
-  const [phase, setPhase] = useState<Phase>("checking")
+// useSearchParams() needs a Suspense boundary (see the default export below).
+function ResetPasswordContent() {
+  const searchParams = useSearchParams()
+  // Neon Auth sends ?error=INVALID_TOKEN instead of a token for an expired or
+  // already-used link.
+  const token = searchParams.get("error") ? null : searchParams.get("token")
+  const [phase, setPhase] = useState<Phase>(token ? "ready" : "invalid")
 
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<{ next?: string; confirm?: string }>({})
-
-  useEffect(() => {
-    let cancelled = false
-    // getSession() waits for the client's own initialization, which is what
-    // parses the link — so by the time this resolves the exchange has either
-    // happened or definitively failed.
-    supabase.auth.getSession().then(({ data }) => {
-      if (cancelled) return
-      setPhase(data.session ? "ready" : "invalid")
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -85,15 +61,15 @@ export default function ResetPasswordPage() {
 
     setSubmitting(true)
     try {
-      const { error } = await supabase.auth.updateUser({ password })
+      const { error } = await neon.auth
+        .getBetterAuthInstance()
+        .resetPassword({ newPassword: password, token: token ?? "" })
       if (error) {
-        setFormError(describePasswordError(error.message))
+        if (/invalid.token|expired/i.test(error.message ?? "")) setPhase("invalid")
+        else setFormError(describePasswordError(error.message ?? ""))
         return
       }
-      // Signed out on purpose: finishing at the sign-in screen proves the new
-      // password works, and leaves no recovery session open on what may well
-      // be a shared or borrowed machine.
-      await supabase.auth.signOut()
+      // Finishing at the sign-in screen proves the new password works.
       setPhase("done")
     } catch {
       setFormError("Couldn't reach DesignOps. Check your connection and try again.")
@@ -102,23 +78,11 @@ export default function ResetPasswordPage() {
     }
   }
 
-  if (phase === "checking") {
-    return (
-      <AuthLayout title="Reset password" description="Checking your reset link…">
-        <div className="h-9" aria-busy="true" />
-      </AuthLayout>
-    )
-  }
-
   if (phase === "invalid") {
     return (
       <AuthLayout
         title="This link has expired"
-        description={
-          linkError === "otp_expired"
-            ? "Password reset links are valid for one hour and can only be used once. Request a new one to continue."
-            : "This password reset link is no longer valid. Request a new one to continue."
-        }
+        description="Password reset links are valid for one hour and can only be used once. Request a new one to continue."
         footer={<BackToSignIn />}
       >
         <Button render={<Link href="/forgot-password" />} nativeButton={false}>
@@ -210,5 +174,13 @@ export default function ResetPasswordPage() {
         </FieldGroup>
       </form>
     </AuthLayout>
+  )
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={null}>
+      <ResetPasswordContent />
+    </Suspense>
   )
 }

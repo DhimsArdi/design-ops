@@ -2,7 +2,7 @@
 //
 // One place decides what each preference falls back to, so no screen invents
 // its own default and none of them can drift apart. The values here are the
-// same ones the database columns default to (supabase/schema.sql) — a profile
+// same ones the database columns default to (db/schema.sql) — a profile
 // that has never been saved and a profile saved with everything untouched
 // behave identically.
 //

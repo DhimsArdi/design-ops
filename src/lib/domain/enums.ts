@@ -123,7 +123,7 @@ export type DesignRole = (typeof DESIGN_ROLES)[number];
 // What an account may do. Only "Admin" is used — every signed-in user is an
 // Admin (docs/PRD.MD §6) — but the values Editor/Viewer will need are named
 // here so their arrival is a policy change, not a type change. Never editable
-// by the user it belongs to: the column-level GRANT in supabase/schema.sql is
+// by the user it belongs to: the column-level GRANT in db/schema.sql is
 // what enforces that (docs/DECISIONS.md).
 export const SYSTEM_ROLES = ["Admin", "Member", "Viewer"] as const;
 export type SystemRole = (typeof SYSTEM_ROLES)[number];
@@ -137,7 +137,7 @@ export type Language = (typeof LANGUAGES)[number];
 // A short, internally-relevant list rather than the full IANA database: this is
 // a single-country design team, and 400 zones would make the field harder to
 // use, not more capable. Adding one is a line here plus nothing else — the
-// column has no CHECK constraint (supabase/schema.sql).
+// column has no CHECK constraint (db/schema.sql).
 export const TIMEZONES = [
   "Asia/Jakarta",
   "Asia/Makassar",

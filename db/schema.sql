@@ -8,7 +8,9 @@
 -- in src/lib/domain/enums.ts stay the source of truth, and adding a value later
 -- is an ALTER of one constraint instead of a type migration.
 --
--- Run this once in the Supabase SQL Editor, then supabase/seed.sql.
+-- Runs on Neon (Postgres 17) with Neon Auth and the Neon Data API enabled.
+-- Apply once with psql against the direct (unpooled) connection string — see
+-- README.md — then db/seed.sql for demo data (never on a database holding real data).
 
 -- ---------------------------------------------------------------------------
 -- Master data
@@ -210,11 +212,11 @@ create index designers_home_squad_id_idx on public.designers (home_squad_id);
 --
 -- One row per auth user: who they are, what they may do, and how they like the
 -- app set up (PRD §6.1, §14.10). Full rationale in
--- supabase/migrations/002_profiles.sql — this is the same DDL, kept here so a
+-- db/migrations/002_profiles.sql — this is the same DDL, kept here so a
 -- fresh install from this file alone is complete.
 --
 --                     ┌─0..1── designers   (person: squad, assignments, leadership)
---   auth.users ──1:1── profiles
+--   neon_auth.user ──1:1── profiles
 --                     └─0..1── stakeholders (person: department head)
 --   (login)            (account)
 --
@@ -225,9 +227,9 @@ create index designers_home_squad_id_idx on public.designers (home_squad_id);
 -- designer (docs/DECISIONS.md).
 
 create table public.profiles (
-  id                    uuid primary key references auth.users (id) on delete cascade,
+  id                    uuid primary key references neon_auth."user" (id) on delete cascade,
 
-  -- Email is NOT mirrored here: auth.users owns it (docs/DECISIONS.md).
+  -- Email is NOT mirrored here: neon_auth.user owns it (docs/DECISIONS.md).
   full_name             text not null default '',
   avatar_url            text,
 
@@ -299,34 +301,11 @@ create trigger profiles_touch_updated_at
   before update on public.profiles
   for each row execute function public.touch_updated_at();
 
--- A profile exists from the moment the account does, so Settings never has to
--- cope with a missing row. `security definer` because this fires in the auth
--- schema, where the invoking role cannot write public.profiles.
-create function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  insert into public.profiles (id, full_name)
-  values (
-    new.id,
-    coalesce(
-      nullif(new.raw_user_meta_data->>'full_name', ''),
-      nullif(new.raw_user_meta_data->>'name', ''),
-      initcap(replace(split_part(coalesce(new.email, ''), '@', 1), '.', ' ')),
-      ''
-    )
-  )
-  on conflict (id) do nothing;
-  return new;
-end;
-$$;
-
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute function public.handle_new_user();
+-- No handle_new_user trigger. On Supabase one created the profile row when an
+-- auth.users row appeared; Neon Auth's neon_auth.user table does not grant
+-- TRIGGER to the database owner, so DataProvider's profileRepository.ensure()
+-- (allowed by profiles_insert_own below) creates the row on first sign-in
+-- instead (docs/DECISIONS.md "Supabase to Neon").
 
 -- Force re-Onboarding when the account behind a "Verified" row (docs/PRD.MD
 -- §15, §19) gets force-deleted via Master Data's `Delete anyway`
@@ -341,7 +320,7 @@ create trigger on_auth_user_created
 -- design_role in that same save, before the row it dropped is separately
 -- removed).
 --
--- `security definer`, same reason as `handle_new_user()` above: the profile
+-- `security definer` because the profile
 -- being reset almost always belongs to a different account than the admin
 -- doing the deleting, and `profiles_update_own`/the column-level GRANT below
 -- only let the `authenticated` role touch its own row — without this the
@@ -407,17 +386,35 @@ create trigger profiles_clear_force_reonboarded
 -- ---------------------------------------------------------------------------
 --
 -- Every authenticated user is an Admin (PRD §6: one application role). RLS is
--- the real access boundary for this app — the client talks to PostgREST
--- directly with the anon key, so these policies, not any redirect, are what
--- keeps the data private.
+-- the real access boundary for this app — the browser talks to the Neon Data
+-- API (PostgREST) directly with the user's Neon Auth JWT, so these policies,
+-- not any redirect, are what keeps the data private. auth.uid() comes from
+-- Neon's pg_session_jwt extension and reads the JWT's `sub`.
 --
--- Public sign-up MUST be disabled in the Supabase dashboard (Authentication →
--- Sign In / Providers → "Allow new users to sign up" off) and users invited
--- manually. Without that, anyone could create an account and satisfy
--- `to authenticated`. That switch is what replaces an allowlist table here.
+-- Being signed in is not enough: every policy also requires the account to be
+-- in public.allowed_users, which only the database owner can write (README.md
+-- "Adding a member"). Public sign-up is also off in Neon Auth, but the
+-- allowlist is what holds if that switch is ever flipped back on.
 --
 -- Editor/Viewer roles are future scope (PRD §39); when they arrive they become
 -- per-command policies here rather than a change in the app.
+
+-- Supabase granted these by default; Neon's Data API roles start with nothing.
+-- `anonymous` (signed-out requests) gets no grant at all.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+
+-- The access list. Created after the blanket grant above so it gets none of
+-- it: a signed-in user may only read whether they themselves are listed.
+create table public.allowed_users (
+  user_id    uuid primary key references neon_auth."user" (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.allowed_users enable row level security;
+grant select on public.allowed_users to authenticated;
+create policy allowed_users_select_own
+  on public.allowed_users for select to authenticated
+  using (user_id = (select auth.uid()));
 
 do $$
 declare
@@ -430,8 +427,10 @@ begin
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format(
-      'create policy %I on public.%I for all to authenticated using (true) with check (true)',
-      t || '_authenticated_all', t
+      'create policy %I on public.%I for all to authenticated '
+      'using (exists (select 1 from public.allowed_users where user_id = (select auth.uid()))) '
+      'with check (exists (select 1 from public.allowed_users where user_id = (select auth.uid())))',
+      t || '_allowed_all', t
     );
   end loop;
 end $$;
@@ -441,17 +440,23 @@ end $$;
 -- only write their own row.
 alter table public.profiles enable row level security;
 
-create policy profiles_select_authenticated
+create policy profiles_select_allowed
   on public.profiles for select to authenticated
-  using (true);
+  using (exists (select 1 from public.allowed_users where user_id = (select auth.uid())));
 
 create policy profiles_insert_own
   on public.profiles for insert to authenticated
-  with check (id = (select auth.uid()));
+  with check (
+    id = (select auth.uid())
+    and exists (select 1 from public.allowed_users where user_id = (select auth.uid()))
+  );
 
 create policy profiles_update_own
   on public.profiles for update to authenticated
-  using (id = (select auth.uid()))
+  using (
+    id = (select auth.uid())
+    and exists (select 1 from public.allowed_users where user_id = (select auth.uid()))
+  )
   with check (id = (select auth.uid()));
 
 -- RLS decides which ROWS a user may update, never which COLUMNS. system_role
@@ -460,6 +465,11 @@ create policy profiles_update_own
 -- blanket UPDATE grant is withdrawn and only the self-service columns given
 -- back. id, system_role, created_at and updated_at are absent deliberately.
 revoke update on public.profiles from authenticated;
+-- Same for INSERT: profileRepository.ensure() only ever names id and full_name;
+-- everything else takes its default. Without this a user could create their
+-- own row already holding system_role or force_reonboarded.
+revoke insert on public.profiles from authenticated;
+grant insert (id, full_name) on public.profiles to authenticated;
 grant update (
   full_name, avatar_url, design_role, department_id, designer_id, stakeholder_id,
   language, timezone, week_starts_on,
@@ -467,22 +477,8 @@ grant update (
 ) on public.profiles to authenticated;
 
 -- ---------------------------------------------------------------------------
--- Realtime
+-- Change propagation
 -- ---------------------------------------------------------------------------
 --
--- The app holds every table in an in-memory cache and refetches a table when it
--- changes, so a second person's edit shows up without a reload
--- (src/lib/store/dataStore.ts). That requires these tables in the realtime
--- publication.
-
-alter publication supabase_realtime add table public.squads;
-alter publication supabase_realtime add table public.designers;
-alter publication supabase_realtime add table public.departments;
-alter publication supabase_realtime add table public.stakeholders;
-alter publication supabase_realtime add table public.epics;
-alter publication supabase_realtime add table public.projects;
-alter publication supabase_realtime add table public.project_assignments;
-alter publication supabase_realtime add table public.project_monthly_targets;
-alter publication supabase_realtime add table public.project_weekly_focus;
-alter publication supabase_realtime add table public.profiles;
-alter publication supabase_realtime add table public.squad_designer_memberships;
+-- Neon has no Realtime. src/lib/store/dataStore.ts polls every table instead
+-- (subscribePolling), so nothing is needed in the database for it.

@@ -47,7 +47,7 @@ const CHILD_TABLES: readonly TableName[] = [
  * project had this id.
  *
  * The database does the real cascading (ON DELETE CASCADE in
- * supabase/schema.sql), so this sends one DELETE and just drops the children
+ * db/schema.sql), so this sends one DELETE and just drops the children
  * from the cache to match. If that DELETE fails, dataStore refetches all four
  * tables, so the children come back rather than vanishing from a project that
  * still exists.
