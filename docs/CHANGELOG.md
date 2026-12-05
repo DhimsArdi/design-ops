@@ -4,6 +4,12 @@ This file records meaningful product requirement changes.
 
 Do not use this file for minor visual polish, refactoring, or implementation-only changes.
 
+## 2026-12-05 — Moved from Supabase to Neon; everyone must set a new password
+
+- **Persistence and sign-in moved to Neon** (`docs/PRD.MD` §6, §34, §35): Postgres on Neon, accounts on Neon Auth, browser access through the Neon Data API. Screens and data are unchanged. See `docs/DECISIONS.md` "Supabase to Neon".
+- **Every existing user must set a new password** once, with **Forgot password?** on the sign-in screen. Accounts and their profiles move over, but passwords cannot.
+- **Other people's edits now appear within about 15 seconds** (polling), instead of about one second (Supabase Realtime). Your own edits still appear immediately.
+
 ## 2026-09-14 — Designer's Job Title is now a select ("Design Role"), not free text
 
 - **Master Data → Designers** (`docs/PRD.MD` §8.1, §15): the `Job Title` field is relabeled `Design Role` and changed from a free-text input to a fixed select, so titles stay consistent across the roster instead of drifting per person who enters one. Every other screen that displays this field (Teams' designer details sheet, People, Projects' team pickers) is unaffected beyond the label change in the Teams sheet.

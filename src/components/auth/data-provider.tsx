@@ -8,9 +8,8 @@
 // empty table and never recover.
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import type { Session } from "@supabase/supabase-js"
-import { supabase } from "@/lib/supabase/client"
-import { loadAll, subscribeRealtime } from "@/lib/store/dataStore"
+import { neon } from "@/lib/neon/client"
+import { loadAll, subscribePolling } from "@/lib/store/dataStore"
 import * as profileRepository from "@/lib/repositories/profileRepository"
 import { AuthUserProvider, useCurrentUser } from "@/lib/identity/current-user"
 import { Loader } from "@/components/motion/loader"
@@ -27,21 +26,26 @@ type Phase =
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>({ kind: "checking" })
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<{ user: { id: string; email?: string | null } } | null>(null)
 
   // Which account the phase below currently describes. Compared rather than
-  // assumed, because onAuthStateChange fires for things that are not a change
-  // of user: a token refresh, and — since Settings → Security — the deliberate
-  // re-sign-in that proves someone knows their current password. Treating
+  // assumed, because the session store emits for things that are not a change
+  // of user: a refetch on window focus, a token refresh. Treating
   // those as a new sign-in would drop the app back to "loading" for a user id
   // the effect below has already loaded, and nothing would ever finish it.
   const currentUserId = useRef<string | undefined>(undefined)
   const hasSeenFirstEvent = useRef(false)
 
-  // Fires once with the restored session on subscribe, so it covers the
-  // initial check as well as later sign-in/sign-out.
+  // Better Auth's session store, not onAuthStateChange: neon-js 0.9's
+  // SupabaseAuthAdapter only forwards sign-in/sign-out events that came from
+  // *another* tab, so a sign-in in this one would never arrive. The store
+  // emits its current value on subscribe (isPending while the first check
+  // runs), so it covers the initial check as well as later sign-in/sign-out.
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+    return neon.auth.getBetterAuthInstance().useSession.subscribe((value) => {
+      if (value.isPending) return
+      const user = value.data?.user
+      const next = user ? { user: { id: user.id, email: user.email } } : null
       setSession(next)
 
       const nextUserId = next?.user.id
@@ -53,7 +57,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
       currentUserId.current = nextUserId
       setPhase(nextUserId ? { kind: "loading" } : { kind: "signed-out" })
     })
-    return () => data.subscription.unsubscribe()
   }, [])
 
   const userId = session?.user.id
@@ -68,7 +71,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadAll().then(
       async () => {
         if (cancelled) return
-        // Accounts created before supabase/migrations/002_profiles.sql ran get
+        // Accounts created before db/migrations/002_profiles.sql ran get
         // their row here rather than meeting an empty Settings page. Normally
         // this finds one already in the cache and does nothing.
         try {
@@ -78,7 +81,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           // name — worth continuing for, not worth blocking the app on.
         }
         if (cancelled) return
-        unsubscribe = subscribeRealtime()
+        unsubscribe = subscribePolling()
         setPhase({ kind: "ready" })
       },
       (error: unknown) => {

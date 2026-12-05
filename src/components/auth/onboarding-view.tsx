@@ -44,7 +44,7 @@ import * as squadRepository from "@/lib/repositories/squadRepository"
 import * as profileRepository from "@/lib/repositories/profileRepository"
 import { useProfileIdentityForm } from "@/lib/hooks/use-profile-identity-form"
 import type { Profile } from "@/lib/domain/types"
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 
 interface CaptchaErrorBoundaryProps {
   children: React.ReactNode
@@ -254,7 +254,7 @@ export function OnboardingView() {
         <div className="mt-8 flex justify-center">
           <button
             type="button"
-            onClick={() => void supabase.auth.signOut()}
+            onClick={() => void neon.auth.signOut()}
             className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
           >
             <LogOut className="size-3.5" />

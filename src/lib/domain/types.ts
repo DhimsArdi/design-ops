@@ -48,7 +48,7 @@ export interface Profile {
   // Stakeholder instead (see stakeholder_id below, docs/DECISIONS.md).
   design_role: DesignRole | null;
   // What this account may do. Never writable by its own user — that is
-  // enforced by column privileges in supabase/schema.sql, not by the UI.
+  // enforced by column privileges in db/schema.sql, not by the UI.
   system_role: SystemRole;
 
   // True when an admin force-deleted this account's linked Designer/

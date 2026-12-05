@@ -104,7 +104,7 @@ function emptyProjectFormState(): ProjectFormState {
       // work behind it yet has no evidence of being On Track or otherwise, so
       // the wizard hides the field in create mode and it is first assessed
       // from Edit Project. The column is `not null` with three allowed values
-      // (supabase/schema.sql), so a new row still has to carry one; adding a
+      // (db/schema.sql), so a new row still has to carry one; adding a
       // fourth "Not assessed" value would be a schema + Overview + Timeline
       // change rather than a form change. See docs/DECISIONS.md.
       health: PROJECT_HEALTHS[0],

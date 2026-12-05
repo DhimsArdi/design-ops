@@ -191,7 +191,7 @@ Stakeholder hanya melihat aplikasi melalui presentasi/screen sharing, bukan logi
 
 ## Sign-in
 
-Aplikasi memerlukan login (Supabase Auth, email + password). Akun dibuat lewat undangan dari Supabase dashboard — **public sign-up harus dimatikan di sana**. Itulah daftar aksesnya: Row Level Security memberi akses penuh ke setiap user yang terautentikasi, jadi siapa yang boleh menjadi terautentikasi adalah kontrol yang sebenarnya.
+Aplikasi memerlukan login (Neon Auth, email + password). Akun dibuat oleh admin di Neon Auth — **public sign-up harus dimatikan di sana**. Itulah daftar aksesnya: Row Level Security memberi akses penuh ke setiap user yang terautentikasi, jadi siapa yang boleh menjadi terautentikasi adalah kontrol yang sebenarnya.
 
 Stakeholder tetap tidak login — mereka melihat aplikasi lewat presentasi/screen sharing.
 
@@ -257,15 +257,15 @@ Editor
 Viewer
 ```
 
-Saat role tersebut diperlukan, tempatnya adalah policy per-command di `supabase/schema.sql`, bukan perubahan di aplikasi. Tidak perlu dibuat UI-nya sekarang.
+Saat role tersebut diperlukan, tempatnya adalah policy per-command di `db/schema.sql`, bukan perubahan di aplikasi. Tidak perlu dibuat UI-nya sekarang.
 
 ---
 
 # 6.1 Profile & Identity
 
-Setiap akun yang login punya satu **Profile**. Profile adalah akun — bukan record terpisah yang menunjuk ke akun — sehingga `Profile.id` sama dengan user id Supabase Auth.
+Setiap akun yang login punya satu **Profile**. Profile adalah akun — bukan record terpisah yang menunjuk ke akun — sehingga `Profile.id` sama dengan user id Neon Auth.
 
-Profile menyimpan identitas akun dan preferensi personalnya (§8.10). Email **tidak** disalin ke Profile: Supabase Auth adalah satu-satunya sumber kebenaran untuk email, dan hanya dari sana email bisa diubah.
+Profile menyimpan identitas akun dan preferensi personalnya (§8.10). Email **tidak** disalin ke Profile: Neon Auth adalah satu-satunya sumber kebenaran untuk email, dan hanya dari sana email bisa diubah.
 
 ## Hubungan Profile, Designer, dan Stakeholder
 
@@ -307,7 +307,7 @@ system_role   apa yang boleh dilakukan akun ini
 
 Di MVP setiap akun tetap Admin (§6). `system_role` sudah ada sekarang supaya Editor/Viewer nanti menjadi perubahan policy, bukan perubahan tipe data.
 
-Larangan self-promotion bukan urusan UI. Kolom `system_role` berada di luar GRANT UPDATE untuk role `authenticated` (`supabase/schema.sql`), jadi database yang menolaknya — bukan form yang menyembunyikan kontrolnya.
+Larangan self-promotion bukan urusan UI. Kolom `system_role` berada di luar GRANT UPDATE untuk role `authenticated` (`db/schema.sql`), jadi database yang menolaknya — bukan form yang menyembunyikan kontrolnya.
 
 ---
 
@@ -326,9 +326,9 @@ Keduanya harus bisa diakses tanpa session — itu seluruh alasan mereka ada — 
 
 Aturan:
 
-* Link reset dikirim lewat Supabase Auth (`resetPasswordForEmail`), tujuannya dibangun dari origin browser saat itu supaya benar di local, staging, dan production tanpa hostname yang ditulis di kode.
+* Link reset dikirim lewat Neon Auth (`resetPasswordForEmail`), tujuannya dibangun dari origin browser saat itu supaya benar di local, staging, dan production tanpa hostname yang ditulis di kode.
 * Halaman konfirmasi **tidak** memberi tahu apakah email tersebut punya akun. Membocorkannya akan menjadikan form ini alat untuk menguji siapa yang bekerja di sini.
-* Link kedaluwarsa atau tidak valid harus mendarat di state yang menjelaskan dan menawarkan `Request a new link`, bukan error mentah dari Supabase.
+* Link kedaluwarsa atau tidak valid harus mendarat di state yang menjelaskan dan menawarkan `Request a new link`, bukan error mentah dari Neon Auth.
 * Setelah reset berhasil, session recovery ditutup dan user diarahkan kembali ke Sign in — password barunya langsung terbukti bekerja.
 * Mengganti password dari Settings → Security wajib melakukan re-autentikasi dengan password lama terlebih dulu. Tanpa itu, laptop yang sedang terbuka sudah cukup untuk mengganti password seseorang.
 * Password tidak pernah disimpan di database aplikasi, di localStorage, atau di log.
@@ -694,12 +694,12 @@ Do not add: task status, task assignee, subtasks, checklist, story points, sprin
 
 # 8.10 Profile
 
-Satu row per akun Supabase Auth. Dibuat bersama akunnya, bukan saat pertama kali membuka Settings — halaman Settings tidak boleh punya state "profil belum ada".
+Satu row per akun Neon Auth. Dibuat saat akun pertama kali login (sebelum aplikasi tampil), bukan saat pertama kali membuka Settings — halaman Settings tidak boleh punya state "profil belum ada".
 
 Fields:
 
 ```text
-id                        = user id Supabase Auth
+id                        = user id Neon Auth
 full_name
 avatar_url (optional)
 
@@ -2970,16 +2970,16 @@ Components should not directly import large mock arrays, and must not access any
 UI
 → service / repository layer
 → in-memory cache of every table
-→ Supabase (PostgreSQL + Auth + Realtime)
+→ Neon (PostgreSQL + Neon Auth + Neon Data API)
 ```
 
-**Persistence:** Supabase. Data is shared — several people on several devices see the same portfolio, and a change made by one of them appears for the others without a reload.
+**Persistence:** Neon (Postgres), reached from the browser through the Neon Data API with Neon Auth sessions. Data is shared — several people on several devices see the same portfolio, and a change made by one of them appears for the others within about 15 seconds, without a reload.
 
-The repository layer stayed synchronous through this move. It reads from an in-memory cache of all nine tables, filled once at sign-in; writes update that cache immediately and go to Supabase in the background, and Supabase Realtime pushes everyone else's changes back into it. That is what allowed the database to be introduced without rewriting UI components — the promise this section made when persistence was `localStorage`.
+The repository layer stayed synchronous through this move. It reads from an in-memory cache of all nine tables, filled once at sign-in; writes update that cache immediately and go to the database in the background, and every table is re-polled every 15 seconds (and when the tab regains focus) to pick up everyone else's changes. (Persistence moved from Supabase to Neon in 2026-12; Neon has no Realtime, hence polling.) That is what allowed the database to be introduced without rewriting UI components — the promise this section made when persistence was `localStorage`.
 
 The trade-offs this accepts are recorded in `docs/DECISIONS.md`: writes are optimistic (a rejected write toasts and refetches rather than blocking the UI), and the cache assumes a data set small enough to hold whole.
 
-Schema and seed data live in `supabase/schema.sql` and `supabase/seed.sql`. Column names match the domain interfaces in `src/lib/domain/types.ts` exactly, so there is no mapping layer.
+Schema and seed data live in `db/schema.sql` and `db/seed.sql`. Column names match the domain interfaces in `src/lib/domain/types.ts` exactly, so there is no mapping layer.
 
 ---
 
@@ -2998,7 +2998,7 @@ Lucide Icons
 For persistence:
 
 ```text
-Supabase (PostgreSQL + Auth + Realtime), wrapped by the service/repository layer (§34)
+Neon (PostgreSQL + Neon Auth + Neon Data API), wrapped by the service/repository layer (§34)
 ```
 
 Preferred architecture:
@@ -3008,10 +3008,10 @@ UI
 ↓
 Service / Repository Layer
 ↓
-Supabase
+Neon
 ```
 
-Do not tightly couple UI to a particular data source. This layer has now survived one move (localStorage → Supabase) without the UI changing; keep it that way.
+Do not tightly couple UI to a particular data source. This layer has now survived two moves (localStorage → Supabase → Neon) without the UI changing; keep it that way.
 
 ---
 

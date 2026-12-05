@@ -6,7 +6,7 @@
 // cannot sit behind the sign-in gate (see AppFrame).
 //
 // The confirmation deliberately says nothing about whether that address has an
-// account. Supabase answers the same way either way; showing "no account with
+// account. Neon Auth answers the same way either way; showing "no account with
 // that email" here would turn the form into a way to test whether a colleague
 // works here, and would be the only place in the product that leaked it.
 
@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { authRedirectUrl } from "@/lib/auth/redirect"
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("")
@@ -27,7 +27,7 @@ export default function ForgotPasswordPage() {
   const [error, setError] = useState<string | null>(null)
 
   async function sendResetLink(): Promise<boolean> {
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    const { error } = await neon.auth.resetPasswordForEmail(email.trim(), {
       redirectTo: authRedirectUrl("/reset-password"),
     })
 

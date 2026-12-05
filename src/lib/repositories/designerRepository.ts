@@ -3,7 +3,7 @@
 // call site before it's ever invoked (docs/DECISIONS.md).
 
 import { createRemovableRepository } from "./createRepository";
-import { supabase } from "@/lib/supabase/client";
+import { neon } from "@/lib/neon/client";
 import * as store from "@/lib/store/dataStore";
 import * as projectAssignmentRepository from "./projectAssignmentRepository";
 import * as squadRepository from "./squadRepository";
@@ -27,7 +27,7 @@ export const { getAll, getById, create, update, remove } = repo;
  */
 export async function createAwaited(data: Omit<Designer, "id">): Promise<Designer> {
   const record: Designer = { ...data, id: crypto.randomUUID() };
-  const { error } = await supabase.from("designers").insert(record);
+  const { error } = await neon.from("designers").insert(record);
   if (error) throw new Error(error.message);
   store.setLocal("designers", [...getAll(), record]);
   return record;
@@ -40,7 +40,7 @@ export async function createAwaited(data: Omit<Designer, "id">): Promise<Designe
  *
  * Both of those are the database's doing: `project_assignments.designer_id`
  * cascades and `squads.lead_designer_id` is ON DELETE SET NULL
- * (supabase/schema.sql). This only mirrors the result into the cache, so one
+ * (db/schema.sql). This only mirrors the result into the cache, so one
  * DELETE goes to the server rather than several that could arrive out of order.
  * A failed delete refetches all three tables (see dataStore).
  *

@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -326,7 +326,7 @@ function AccountMenu({ collapsed, pathname }: { collapsed: boolean; pathname: st
           })}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void supabase.auth.signOut()}>
+        <DropdownMenuItem onClick={() => void neon.auth.signOut()}>
           <LogOut />
           Sign out
         </DropdownMenuItem>

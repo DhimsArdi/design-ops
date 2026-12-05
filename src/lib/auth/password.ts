@@ -6,7 +6,7 @@
 // about the same rule.
 
 /**
- * Supabase's own default. Deliberately not stricter: a rule the project does
+ * Neon Auth's (Better Auth's) own default. Deliberately not stricter: a rule the project does
  * not enforce would be a rule this form invents, and complexity requirements
  * push people towards reused passwords more reliably than they push them
  * towards strong ones. Raise the project's policy first if this needs to go up.
@@ -14,7 +14,7 @@
 export const MIN_PASSWORD_LENGTH = 8;
 
 /**
- * Turns a Supabase Auth message into one worth reading.
+ * Turns a Neon Auth message into one worth reading.
  *
  * Only the cases a user can act on are translated. Anything else falls through
  * to a plain sentence rather than a raw API string — "AuthApiError: New

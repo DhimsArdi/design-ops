@@ -3,7 +3,7 @@
 -- "`Delete anyway` exists for Designer and Stakeholder only").
 --
 -- Run this once in the Supabase SQL Editor against an existing installation.
--- A fresh install gets this shape directly from supabase/schema.sql.
+-- A fresh install gets this shape directly from db/schema.sql.
 --
 -- `Delete anyway` already detaches every OTHER reference a Designer/
 -- Stakeholder row carried (Project Assignments, Squad Lead, department_head_id

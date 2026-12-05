@@ -1,8 +1,8 @@
 "use client"
 
 // Sign-in screen. Deliberately has no sign-up path: accounts are created by
-// invitation from the Supabase dashboard, and public sign-up is switched off
-// there (supabase/schema.sql explains why that matters — the RLS policies grant
+// an admin in Neon Auth, and public sign-up is switched off
+// there (db/schema.sql explains why that matters — the RLS policies grant
 // access to any authenticated user, so who can become authenticated is the
 // access list).
 //
@@ -17,7 +17,7 @@
 import { useState, type FormEvent } from "react"
 import Link from "next/link"
 
-import { supabase } from "@/lib/supabase/client"
+import { neon } from "@/lib/neon/client"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -35,7 +35,7 @@ export function LoginView() {
     setSubmitting(true)
     setError(null)
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    const { error } = await neon.auth.signInWithPassword({ email, password })
 
     // On success the auth listener in DataProvider swaps this screen out, so
     // there is nothing to do here and the button stays busy until it does.

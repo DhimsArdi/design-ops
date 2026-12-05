@@ -15,7 +15,7 @@
 --   (login)            (account)
 --
 -- Run this once in the Supabase SQL Editor against an existing installation.
--- A fresh install gets this shape directly from supabase/schema.sql.
+-- A fresh install gets this shape directly from db/schema.sql.
 --
 -- job_title is dropped, not merely stopped-using: Settings no longer collects
 -- it (Department replaces it in the form), and schema.sql's own header promises

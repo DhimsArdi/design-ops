@@ -72,7 +72,7 @@ policy of "you may update your own profile" therefore also permits
 a control changes that.
 
 So the blanket UPDATE grant on `profiles` is revoked and only the self-service
-columns are granted back (`supabase/schema.sql`). `id`, `system_role`,
+columns are granted back (`db/schema.sql`). `id`, `system_role`,
 `created_at` and `updated_at` are absent deliberately. The Profile screen shows
 the access level as a fact rather than as a disabled input — a greyed-out
 dropdown reads as "temporarily unavailable" and invites someone to go looking
@@ -469,7 +469,7 @@ What this trades away, deliberately:
 
 **Why:** The PRD has exactly one role, so a roles table would model a distinction the product doesn't make. The only real question is who may become authenticated, and Supabase already has a switch for that — a table would have been a second, weaker copy of it. When Editor/Viewer arrive (PRD §39) they become per-command policies in `schema.sql`, which is where they belong; the app still won't need to know.
 
-This does mean **the dashboard switch is load-bearing**. It is called out in `supabase/schema.sql` next to the policies for that reason.
+This does mean **the dashboard switch is load-bearing**. It is called out in `db/schema.sql` next to the policies for that reason.
 
 ## No @supabase/ssr, no proxy.ts
 
@@ -511,7 +511,7 @@ Squad, Department and Epic keep the hard block. This is not caution — it is th
 
 **Why:** Detaching a designer from their projects by hand — open each project, remove them, then delete — is busywork the app can do correctly and atomically, and it was the actual friction reported. The counter-argument is real and was raised before building: force-deleting a designer discards the record of who designed those projects, which is exactly what the guard existed to protect. It is offered anyway because the user asked for it with that consequence stated, and because the dialog now spells the consequence out at the moment of decision rather than burying it. `Inactive` remains the non-destructive path and is still the right one for "this person has left".
 
-**Follow-on schema change:** `project_assignments.designer_id` moved from `RESTRICT` to `ON DELETE CASCADE` (`supabase/migrations/001_designer_assignment_cascade.sql`). Not cosmetic — the app's writes are optimistic and unordered, so a client-side "delete the assignments, then delete the designer" sequence can have the designer's DELETE overtake the others and be rejected by the foreign key. Letting Postgres own the cascade makes it one request and one transaction. The cost is that the database no longer independently refuses a designer delete that has assignments; that guard now lives only in `getDesignerUsage` and the dialog. Squad, Department and Epic keep their `RESTRICT` keys, which is what makes their hard block real rather than merely enforced by UI code.
+**Follow-on schema change:** `project_assignments.designer_id` moved from `RESTRICT` to `ON DELETE CASCADE` (`db/migrations/001_designer_assignment_cascade.sql`). Not cosmetic — the app's writes are optimistic and unordered, so a client-side "delete the assignments, then delete the designer" sequence can have the designer's DELETE overtake the others and be rejected by the foreign key. Letting Postgres own the cascade makes it one request and one transaction. The cost is that the database no longer independently refuses a designer delete that has assignments; that guard now lives only in `getDesignerUsage` and the dialog. Squad, Department and Epic keep their `RESTRICT` keys, which is what makes their hard block real rather than merely enforced by UI code.
 
 **Also changed:** `projects.department_head_id` was documented as a snapshot that "must survive the stakeholder row being deleted". Force-deleting that stakeholder now clears it. An id pointing at a row that no longer exists is a dangling pointer, not history — it resolves to nothing on screen either way, and the name it was meant to preserve is gone with the row.
 
@@ -519,7 +519,7 @@ Squad, Department and Epic keep the hard block. This is not caution — it is th
 
 **Decision:** Force-deleting a Designer or Stakeholder row that is Verified (§15, §19 — some `profiles` row points at it via `designer_id`/`stakeholder_id`) now also clears that profile's `design_role`. That column is the entire `needsOnboarding` check (`src/components/auth/onboarding-view.tsx`, `!profile.design_role`), so clearing it is indistinguishable from a brand-new account: the next time that session loads the app it is shown Onboarding — captcha included, since `captchaVerified` is local state on a component that simply wasn't mounted a moment ago — rather than something bespoke like a "reinstate" screen or an "account deleted" notice.
 
-Implemented as two `before delete` triggers, one on `designers` and one on `stakeholders` (`supabase/schema.sql`, `supabase/migrations/005_reonboard_on_verified_delete.sql`), each doing one `update profiles set design_role = null where designer_id = old.id` (or `stakeholder_id`). No new column, no new route, no new client code: `profiles` is already realtime-subscribed and already in `dataStore`'s cache (`subscribeRealtime`, §above "Supabase behind a synchronous in-memory cache"), so an already-open tab picks up the cleared `design_role` and drops into Onboarding on its own — no polling, no forced sign-out, no separate "live-force" mechanism had to be built for the already-signed-in case.
+Implemented as two `before delete` triggers, one on `designers` and one on `stakeholders` (`db/schema.sql`, `db/migrations/005_reonboard_on_verified_delete.sql`), each doing one `update profiles set design_role = null where designer_id = old.id` (or `stakeholder_id`). No new column, no new route, no new client code: `profiles` is already realtime-subscribed and already in `dataStore`'s cache (`subscribeRealtime`, §above "Supabase behind a synchronous in-memory cache"), so an already-open tab picks up the cleared `design_role` and drops into Onboarding on its own — no polling, no forced sign-out, no separate "live-force" mechanism had to be built for the already-signed-in case.
 
 Scoped to fire only on an actual row DELETE, matched by `old.id` in the trigger — never on a profile voluntarily unlinking itself. Settings/Onboarding (`useProfileIdentityForm.handleSubmit`) always writes its own `design_role` change and awaits it (`profileRepository.save`, a real round trip, not optimistic) *before* separately calling `designerRepository.remove`/`stakeholderRepository.remove` on the now-unclaimed row — so by the time that row is actually deleted, no profile's `designer_id`/`stakeholder_id` still points at it, and the trigger's `where` clause matches nothing.
 
@@ -527,7 +527,7 @@ Scoped to fire only on an actual row DELETE, matched by `old.id` in the trigger 
 
 ## `force_reonboarded` explains WHY Onboarding reappeared — a plain boolean, not a free-text reason column
 
-**Decision:** `profiles.force_reonboarded` (`supabase/migrations/006_force_reonboarded_flag.sql`) is set to `true` by the same two delete triggers above, alongside the `design_role` reset they already do. `OnboardingView` reads it to show one extra note above the form — "An admin removed the designer or stakeholder record linked to your account, so we need you to confirm these details again" — instead of the plain first-time "Welcome to DesignOps" copy `needsOnboarding` alone can't distinguish (a brand-new account and a force-reset one both simply have `design_role = null`).
+**Decision:** `profiles.force_reonboarded` (`db/migrations/006_force_reonboarded_flag.sql`) is set to `true` by the same two delete triggers above, alongside the `design_role` reset they already do. `OnboardingView` reads it to show one extra note above the form — "An admin removed the designer or stakeholder record linked to your account, so we need you to confirm these details again" — instead of the plain first-time "Welcome to DesignOps" copy `needsOnboarding` alone can't distinguish (a brand-new account and a force-reset one both simply have `design_role = null`).
 
 It clears itself: a third trigger, `clear_force_reonboarded` (`before update on profiles`), sets it back to `false` the moment `design_role` is set to anything non-null — i.e. the instant Onboarding's own save succeeds. No client code clears it, and nothing can leave it stuck true.
 
@@ -671,7 +671,7 @@ squad`, and the move step requires a destination squad.
 
 **Why:** The request asked for a `Remove from squad` action defined as
 `designer.homeSquad = null`, and that state does not exist in this product.
-`designers.home_squad_id` is `not null` in `supabase/schema.sql`, non-nullable
+`designers.home_squad_id` is `not null` in `db/schema.sql`, non-nullable
 in `src/lib/domain/types.ts`, and PRD §25 states the rule it enforces outright —
 "a designer cannot exist without a home squad" — which is also why Squad has no
 `Delete anyway` path while Designer does. Making it nullable would have been a
@@ -768,7 +768,7 @@ Health is an assessment of a project that is already running. At creation there
 is nothing to assess, so the field is shown only in edit mode (§21), and Review
 summarizes it only when it was asked for.
 
-The column is `not null` with three allowed values (`supabase/schema.sql`), so
+The column is `not null` with three allowed values (`db/schema.sql`), so
 a new row still carries the first one. A fourth "Not assessed" value would be
 the honest answer, and it was not added: it is a schema migration plus every
 place health is read — Overview's health breakdown, the Projects and Timeline
@@ -953,10 +953,10 @@ bearing, it was just a field. It is replaced with `department_id`, a
 structured pick from existing Master Data (Departments), because the new
 Department Head path needs exactly that value to create a Stakeholder
 (`Stakeholder.department_id` is required) — the same field earns its keep
-twice instead of once. `supabase/schema.sql`'s own header promises `profiles`
+twice instead of once. `db/schema.sql`'s own header promises `profiles`
 maps 1:1 onto `src/lib/domain/types.ts`; a column the app no longer reads or
 writes would break that, so the column is dropped
-(`supabase/migrations/003_department_head_profiles.sql`), not just orphaned.
+(`db/migrations/003_department_head_profiles.sql`), not just orphaned.
 
 **"Department Head" added to `design_role`, not to a new axis.** It reuses the
 exact string already used by `stakeholder_type` (`docs/PRD.MD` §8.5) —
@@ -1418,7 +1418,7 @@ Root cause was one line: `handleDragEnd` (`squad-board.tsx`) read `sourceSquadId
 
 Making a designer's *primary* removal genuinely optional — rather than just hiding the option for Primary members and reusing the existing Move flow — was a deliberate scope call, confirmed with the user rather than assumed, because it changes a stated domain invariant (`docs/PRD.MD` §4.3/§8.1) and its Postgres backing (`designers.home_squad_id uuid not null`), not just a UI affordance. Chosen over the narrower alternative (Remove only for Shared members, Primary members always require picking a destination) because the user explicitly asked for parity between the two removal cases.
 
-What changed: `Designer.home_squad_id: string | null`; `supabase/schema.sql` and a new `supabase/migrations/007_designer_home_squad_nullable.sql` drop the `not null` constraint (the `references public.squads(id)` FK and its implicit RESTRICT-on-delete stay — an Unassigned designer still can't be created pointing at a squad that doesn't exist, and a squad still can't be deleted out from under a designer who has it as Home Squad). Master Data → Designers' Home Squad field switched from a bare "chosen or blocked" required select to the same `"__none__"` sentinel + explicit "Unassigned" `SelectItem` pattern already used by Department/Stakeholder pickers (`profile-identity-fields.tsx`), rather than inventing a second convention for the same problem.
+What changed: `Designer.home_squad_id: string | null`; `db/schema.sql` and a new `db/migrations/007_designer_home_squad_nullable.sql` drop the `not null` constraint (the `references public.squads(id)` FK and its implicit RESTRICT-on-delete stay — an Unassigned designer still can't be created pointing at a squad that doesn't exist, and a squad still can't be deleted out from under a designer who has it as Home Squad). Master Data → Designers' Home Squad field switched from a bare "chosen or blocked" required select to the same `"__none__"` sentinel + explicit "Unassigned" `SelectItem` pattern already used by Department/Stakeholder pickers (`profile-identity-fields.tsx`), rather than inventing a second convention for the same problem.
 
 Every existing `squadsById.get(designer.home_squad_id)` / `squadRepository.getById(designer.home_squad_id)` call site across People, Overview, Teams, Projects' assignment pickers, and Squad Detail needed a null-guard (`designer.home_squad_id ?? ""` for `Map.get`, a ternary for the strictly-typed repository `getById`) — none of them needed new fallback UI, since they already rendered `?? "–"`/`?? "Unassigned"` defensively (a designer's home squad could already fail to resolve if `squadsById` was momentarily stale); those fallbacks just became reachable through a legitimate state instead of only a hypothetical one. Standardized the copy on "Unassigned" specifically (not "–", "Not set", or "no squad") wherever a Home Squad is genuinely absent, matching what Add Squad Members already showed for exactly this state.
 
@@ -1446,4 +1446,23 @@ Every existing `squadsById.get(designer.home_squad_id)` / `squadRepository.getBy
 
 **Why not literally reuse `DesignRole`:** the two fields answer different questions on different entities — `design_role` is "what discipline does this *account* do" (can be `Department Head`, which is nonsensical for a Designer row), `job_title` is "what title does this *roster entry* show." Naming them the same type would make a future reader assume the lists must always move together; keeping them separate types (that today happen to overlap) means a value can be added to one without silently changing the other, e.g. if `job_title` later needs a title `design_role` shouldn't offer to a new account, or vice versa.
 
-**Scope of the change:** `Designer.job_title` is typed `DesignerJobTitle`, not `string` (`src/lib/domain/types.ts`). Master Data → Designers' Add/Edit dialog swapped the free-text `Input` for a `Select` (same structure as the adjacent `Seniority` select), which also means the old "Job title is required" client-side validation was removed — a select always holds a valid value, same as `Seniority` needs none. The table column and every other label reading this field ("Job Title" in Teams' designer details sheet) were relabeled "Design Role" for consistency; screens that only ever showed the raw value with a different existing label (People's "Role" column, project team-picker secondary lines) needed no change. No `supabase/schema.sql` CHECK constraint was added — `job_title` already had none (unlike `seniority`, which does), adding a DB-level constraint to match is a separate call and out of scope here, and no migration is needed since every current value survives unchanged. `docs/PRD.MD` §8.1 and §15 updated to match. See `docs/CHANGELOG.md`.
+**Scope of the change:** `Designer.job_title` is typed `DesignerJobTitle`, not `string` (`src/lib/domain/types.ts`). Master Data → Designers' Add/Edit dialog swapped the free-text `Input` for a `Select` (same structure as the adjacent `Seniority` select), which also means the old "Job title is required" client-side validation was removed — a select always holds a valid value, same as `Seniority` needs none. The table column and every other label reading this field ("Job Title" in Teams' designer details sheet) were relabeled "Design Role" for consistency; screens that only ever showed the raw value with a different existing label (People's "Role" column, project team-picker secondary lines) needed no change. No `db/schema.sql` CHECK constraint was added — `job_title` already had none (unlike `seniority`, which does), adding a DB-level constraint to match is a separate call and out of scope here, and no migration is needed since every current value survives unchanged. `docs/PRD.MD` §8.1 and §15 updated to match. See `docs/CHANGELOG.md`.
+
+## Supabase to Neon
+
+**Decision:** Persistence moved from Supabase to Neon (2026-12). Postgres is Neon; Supabase Auth became **Neon Auth** (Better Auth, users in `neon_auth.user`); the browser reaches the database through the **Neon Data API** (PostgREST) instead of Supabase's. The client is `@neondatabase/neon-js` with its `SupabaseAuthAdapter` (`src/lib/neon/client.ts`), which keeps the supabase-js method names (`signInWithPassword`, `resetPasswordForEmail`, `signOut`, `from()`), so `dataStore`, the repositories and every page are unchanged apart from the import. Supabase Realtime became polling.
+
+**Why:** The Supabase project was paused on the free tier. Neon Auth plus the Data API is the smallest replacement that keeps the existing architecture — browser-only client, no server routes, Row Level Security as the access boundary (`auth.uid()` exists in Neon too, from `pg_session_jwt`) — so no API layer had to be written. Auth.js/Better Auth self-hosted or an ORM behind server actions would each have meant a server tier this app deliberately doesn't have (see "No @supabase/ssr, no proxy.ts").
+
+**What changed besides the import:**
+
+- **Polling instead of Realtime.** `dataStore.subscribePolling()` refetches every table every 15 seconds while the tab is visible and on returning to the tab. `fetchTable` keeps the old array when nothing changed, so a quiet poll re-renders nothing. Other people's edits now take up to 15 seconds to appear instead of about one.
+- **Session tracking uses Better Auth's `useSession` store, not `onAuthStateChange`.** neon-js 0.9's adapter only forwards auth events that originate in *another* tab, so a sign-in in the current tab never reached `DataProvider`. The store emits on every same-tab sign-in/sign-out and on first load.
+- **Password change and reset call Better Auth directly** (`getBetterAuthInstance().changePassword` / `.resetPassword`). The adapter's `updateUser` refuses passwords. `changePassword` checks the current password server-side, which replaces the old re-sign-in step. The reset link now arrives as `?token=…` (or `?error=INVALID_TOKEN`) instead of a session in the URL fragment.
+- **No `handle_new_user` trigger.** Neon does not grant TRIGGER on `neon_auth.user`. `DataProvider` already ran `profileRepository.ensure()` on every sign-in, and `profiles_insert_own` allows it, so that is now what creates the profile.
+- **Explicit grants.** Supabase granted `authenticated` all table privileges by default; Neon's Data API roles start with none, so `db/schema.sql` grants them (the column-level `profiles` UPDATE restriction is unchanged).
+- **`supabase/` became `db/`.** `db/migrations/` is kept for history only.
+
+**How the data moved:** from the Supabase backup of 1 Nov 2026 (a `pg_dumpall` SQL dump). Only the `COPY` data blocks for the eleven `public` tables and `auth.users` were extracted; nothing else in the dump was executed. They were loaded into Neon in one transaction, with `squads_lead_designer_id_fkey` and `departments_department_head_id_fkey` made deferrable for its duration (those two tables point at each other's children). Row counts matched table for table (5 users, 4 departments, 9 stakeholders, 5 squads, 11 designers, 1 shared membership, 5 epics, 4 projects, 6 assignments, 0 monthly targets, 0 weekly focus, 5 profiles).
+
+**Accounts and passwords:** `auth.users` rows became `neon_auth.user` rows with the same ids, so every profile stays attached to its account. Password hashes cannot be carried over (Supabase bcrypt vs Better Auth scrypt), so every user sets a new password through **Forgot password?**. Better Auth's reset creates the missing credential on first use. The owner approved this.

@@ -372,7 +372,7 @@ function PortfolioGantt({
       // team spread across WIB/WITA reads the same chart (docs/PRD.MD §14.10).
       timeZone={timeZone}
       // Monday, always — NOT the "week starts on" preference. Weekly Focus rows
-      // are constrained to Mondays in the database (supabase/schema.sql), so
+      // are constrained to Mondays in the database (db/schema.sql), so
       // Sunday-start columns would cut every focus band across two of them
       // (docs/DECISIONS.md).
       weekStartsOn={1}
