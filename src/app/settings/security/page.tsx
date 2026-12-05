@@ -75,6 +75,9 @@ export default function SecuritySettingsPage() {
       const { error } = await neon.auth.getBetterAuthInstance().changePassword({
         currentPassword,
         newPassword,
+        // Sign out every other device: a password change is often a response
+        // to someone else having it.
+        revokeOtherSessions: true,
       })
       if (error) {
         setFormError(

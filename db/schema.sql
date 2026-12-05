@@ -391,10 +391,10 @@ create trigger profiles_clear_force_reonboarded
 -- not any redirect, are what keeps the data private. auth.uid() comes from
 -- Neon's pg_session_jwt extension and reads the JWT's `sub`.
 --
--- Public sign-up MUST be disabled in Neon Auth (Console → Auth → Settings,
--- sign-up off) and users created manually. Without that, anyone could create
--- an account and satisfy `to authenticated`. That switch is what replaces an
--- allowlist table here.
+-- Being signed in is not enough: every policy also requires the account to be
+-- in public.allowed_users, which only the database owner can write (README.md
+-- "Adding a member"). Public sign-up is also off in Neon Auth, but the
+-- allowlist is what holds if that switch is ever flipped back on.
 --
 -- Editor/Viewer roles are future scope (PRD §39); when they arrive they become
 -- per-command policies here rather than a change in the app.
@@ -403,6 +403,18 @@ create trigger profiles_clear_force_reonboarded
 -- `anonymous` (signed-out requests) gets no grant at all.
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
+
+-- The access list. Created after the blanket grant above so it gets none of
+-- it: a signed-in user may only read whether they themselves are listed.
+create table public.allowed_users (
+  user_id    uuid primary key references neon_auth."user" (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.allowed_users enable row level security;
+grant select on public.allowed_users to authenticated;
+create policy allowed_users_select_own
+  on public.allowed_users for select to authenticated
+  using (user_id = (select auth.uid()));
 
 do $$
 declare
@@ -415,8 +427,10 @@ begin
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format(
-      'create policy %I on public.%I for all to authenticated using (true) with check (true)',
-      t || '_authenticated_all', t
+      'create policy %I on public.%I for all to authenticated '
+      'using (exists (select 1 from public.allowed_users where user_id = (select auth.uid()))) '
+      'with check (exists (select 1 from public.allowed_users where user_id = (select auth.uid())))',
+      t || '_allowed_all', t
     );
   end loop;
 end $$;
@@ -426,17 +440,23 @@ end $$;
 -- only write their own row.
 alter table public.profiles enable row level security;
 
-create policy profiles_select_authenticated
+create policy profiles_select_allowed
   on public.profiles for select to authenticated
-  using (true);
+  using (exists (select 1 from public.allowed_users where user_id = (select auth.uid())));
 
 create policy profiles_insert_own
   on public.profiles for insert to authenticated
-  with check (id = (select auth.uid()));
+  with check (
+    id = (select auth.uid())
+    and exists (select 1 from public.allowed_users where user_id = (select auth.uid()))
+  );
 
 create policy profiles_update_own
   on public.profiles for update to authenticated
-  using (id = (select auth.uid()))
+  using (
+    id = (select auth.uid())
+    and exists (select 1 from public.allowed_users where user_id = (select auth.uid()))
+  )
   with check (id = (select auth.uid()));
 
 -- RLS decides which ROWS a user may update, never which COLUMNS. system_role
@@ -445,6 +465,11 @@ create policy profiles_update_own
 -- blanket UPDATE grant is withdrawn and only the self-service columns given
 -- back. id, system_role, created_at and updated_at are absent deliberately.
 revoke update on public.profiles from authenticated;
+-- Same for INSERT: profileRepository.ensure() only ever names id and full_name;
+-- everything else takes its default. Without this a user could create their
+-- own row already holding system_role or force_reonboarded.
+revoke insert on public.profiles from authenticated;
+grant insert (id, full_name) on public.profiles to authenticated;
 grant update (
   full_name, avatar_url, design_role, department_id, designer_id, stakeholder_id,
   language, timezone, week_starts_on,

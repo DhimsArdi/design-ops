@@ -9,6 +9,8 @@ Do not use this file for minor visual polish, refactoring, or implementation-onl
 - **Persistence and sign-in moved to Neon** (`docs/PRD.MD` §6, §34, §35): Postgres on Neon, accounts on Neon Auth, browser access through the Neon Data API. Screens and data are unchanged. See `docs/DECISIONS.md` "Supabase to Neon".
 - **Every existing user must set a new password** once, with **Forgot password?** on the sign-in screen. Accounts and their profiles move over, but passwords cannot.
 - **Other people's edits now appear within about 15 seconds** (polling), instead of about one second (Supabase Realtime). Your own edits still appear immediately.
+- **Access is an explicit list** (`public.allowed_users`). A signed-in account that isn't on it sees a "hasn't been given access" screen with Sign out, instead of the app. README "Adding a member" has the two steps for a new person.
+- **Changing your password signs you out on your other devices.**
 
 ## 2026-09-14 — Designer's Job Title is now a select ("Design Role"), not free text
 

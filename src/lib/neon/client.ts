@@ -12,6 +12,9 @@
 // JWT rides along on every Data API request, and Row Level Security
 // (db/schema.sql) — not any redirect — is what actually keeps the data private.
 
+// Pinned to 0.9.0-beta in package.json. On upgrade, re-check whether
+// onAuthStateChange reports same-tab sign-in/sign-out; DataProvider works
+// around it not doing so (docs/DECISIONS.md "Supabase to Neon").
 import { createClient, SupabaseAuthAdapter } from "@neondatabase/neon-js";
 
 const authUrl = process.env.NEXT_PUBLIC_NEON_AUTH_URL;

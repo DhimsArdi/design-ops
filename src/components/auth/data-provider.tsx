@@ -71,14 +71,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadAll().then(
       async () => {
         if (cancelled) return
-        // Accounts created before db/migrations/002_profiles.sql ran get
-        // their row here rather than meeting an empty Settings page. Normally
-        // this finds one already in the cache and does nothing.
+        // A new account gets its profile row here, on first sign-in (Neon Auth
+        // has no hook to create it with the account). Normally this finds one
+        // already in the cache and does nothing.
         try {
           await profileRepository.ensure(userId, defaultNameFromEmail(email))
-        } catch {
-          // A missing profile degrades to the default preferences and an empty
-          // name — worth continuing for, not worth blocking the app on.
+        } catch (error) {
+          // Without a profile the app can't onboard or remember anything for
+          // this account, so stop here instead of rendering a half-working app.
+          // The usual cause is an account missing from public.allowed_users:
+          // its reads come back empty and this insert is the first refusal.
+          console.error("Could not create this account's profile", error)
+          if (cancelled) return
+          setPhase({ kind: "failed", message: describeError(error) })
+          return
         }
         if (cancelled) return
         unsubscribe = subscribePolling()
@@ -104,13 +110,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
         title="Couldn't load your data"
         detail={phase.message}
         action={
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="text-sm font-medium text-foreground underline underline-offset-4"
-          >
-            Try again
-          </button>
+          <div className="flex gap-4">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="text-sm font-medium text-foreground underline underline-offset-4"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => void neon.auth.signOut()}
+              className="text-sm font-medium text-foreground underline underline-offset-4"
+            >
+              Sign out
+            </button>
+          </div>
         }
       />
     )

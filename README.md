@@ -17,15 +17,29 @@ The app runs on a [Neon](https://neon.tech) project with **Neon Auth** and the *
    psql "$DATABASE_URL_UNPOOLED" -f db/seed.sql      # optional demo data
    ```
 
-3. **Close sign-up.** Neon Console → Auth → Settings → turn sign-up off, and create users there. This matters: Row Level Security grants full access to any authenticated user, so who is allowed to become authenticated is the access list.
+3. **Close sign-up.** Neon Console → Auth → Settings → turn sign-up off. Access is also gated by the `public.allowed_users` table (below), so a stray account still sees nothing.
 
 4. **Trust each origin.** Neon Console → Auth → Settings → trusted domains: add every origin the app runs on (`http://localhost:3000`, plus staging and production). Sign-in and password-reset requests from any other origin are refused.
+
+### Adding a member
+
+1. Neon Console → Auth → Users → create the user with their email.
+2. Add them to the access list (the console's SQL Editor, or psql against `DATABASE_URL_UNPOOLED`):
+
+   ```sql
+   insert into public.allowed_users (user_id)
+   select id from neon_auth."user" where email = 'new.person@example.com';
+   ```
+
+3. Tell them to set their password with **Forgot password?** on the sign-in screen. On first sign-in they go through Onboarding.
+
+To remove someone, delete their row from `public.allowed_users` (or the user itself in the console, which removes both).
 
 ### Data moved over from Supabase
 
 The data was copied from the old Supabase project's backup (1 Nov 2026) in December 2026; see `docs/DECISIONS.md` "Supabase to Neon". Passwords did not carry over — every existing user sets a new one with **Forgot password?** on the sign-in screen.
 
-[`db/migrations/`](db/migrations) holds the incremental changes made while the app was on Supabase. They are already folded into `schema.sql` and are kept for history only.
+[`db/migrations/`](db/migrations) holds incremental changes, all already folded into `schema.sql`: 001–007 are from the Supabase era (history only), 008 is the Neon access hardening.
 
 Then:
 

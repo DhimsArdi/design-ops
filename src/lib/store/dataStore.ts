@@ -48,6 +48,12 @@ const EMPTY: readonly never[] = Object.freeze([]);
 const cache = new Map<TableName, readonly unknown[]>();
 const listeners = new Set<() => void>();
 
+// Bumped by every local change to a table (setLocal, which write() goes
+// through). A fetch that started before a local change answers with rows from
+// before it, so its result is dropped rather than allowed to undo the edit on
+// screen; the next poll brings the table up to date.
+const localEdits = new Map<TableName, number>();
+
 function notify(): void {
   for (const listener of listeners) listener();
 }
@@ -76,11 +82,13 @@ export function getTable<T>(table: TableName): T[] {
  * those disappear from the screen without nine redundant DELETE requests.
  */
 export function setLocal<T>(table: TableName, rows: readonly T[]): void {
+  localEdits.set(table, (localEdits.get(table) ?? 0) + 1);
   cache.set(table, rows);
   notify();
 }
 
 async function fetchTable(table: TableName): Promise<void> {
+  const editsAtStart = localEdits.get(table) ?? 0;
   let lastError: PostgrestError | null = null;
   const maxRetries = 3;
   const baseDelay = 100; // ms
@@ -89,6 +97,7 @@ async function fetchTable(table: TableName): Promise<void> {
     const { data, error } = await neon.from(table).select("*");
 
     if (!error) {
+      if ((localEdits.get(table) ?? 0) !== editsAtStart) return;
       const rows = data ?? [];
       // Keep the old reference when nothing changed: polling refetches every
       // table on a timer, and a new array would re-render every subscriber.

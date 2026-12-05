@@ -90,11 +90,10 @@ export async function save(id: string, patch: ProfilePatch): Promise<Profile> {
 /**
  * Guarantees this account has a profile row, and returns it.
  *
- * Normally there is nothing to do: db/schema.sql creates one with the
- * account. This covers the gap for accounts that existed before that trigger
- * did and were missed by the backfill — without it those users would reach a
- * Settings page with nothing behind it. Every column has a database default,
- * so the insert only has to name the id.
+ * Called on every sign-in. Neon Auth has no hook to create the row with the
+ * account, so this is what creates it the first time. Every other column has
+ * a database default, and id/full_name are the only columns the INSERT grant
+ * in db/schema.sql allows.
  */
 export async function ensure(id: string, fallbackName: string): Promise<Profile> {
   const existing = getById(id);
@@ -106,6 +105,11 @@ export async function ensure(id: string, fallbackName: string): Promise<Profile>
     .select()
     .maybeSingle();
 
+  // 42501 here means RLS refused the insert: the account isn't in
+  // public.allowed_users.
+  if (error?.code === "42501") {
+    throw new Error("This account hasn't been given access to DesignOps yet. Ask an admin to add it.");
+  }
   if (error) throw new Error(describe(error));
 
   // `ignoreDuplicates` returns no row when one already existed (a second tab
